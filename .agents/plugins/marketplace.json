@@ -1,0 +1,13 @@
+{
+  "name": "agent-awake-local",
+  "plugins": [
+    {
+      "name": "agent-awake",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-awake"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

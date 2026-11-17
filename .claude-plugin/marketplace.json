@@ -1,0 +1,12 @@
+{
+  "name": "agent-awake-local",
+  "owner": {
+    "name": "Agent Awake"
+  },
+  "plugins": [
+    {
+      "name": "agent-awake",
+      "source": "./plugins/agent-awake"
+    }
+  ]
+}
