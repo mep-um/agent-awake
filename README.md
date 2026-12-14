@@ -15,6 +15,97 @@ This is an unreleased macOS development package maintained in a private
 repository. No public license has been selected or public release made. Source
 validation, native installation and activation are separate checks.
 
+## Optional closed-lid guard
+
+For a Mac laptop with the **0.1.0** plugins already working, this separate
+system daemon can temporarily set `pmset disablesleep 1`. Only active plugin
+watchers can arm the guard. A standalone `caffeinate` command cannot.
+This is a machine-wide power change that can interfere
+with manual sleep even while the lid is open. Keep the Mac ventilated, never
+carry it awake in a bag, and keep a charger available. It cannot unlock the
+desktop, guarantee remote control, or override every macOS sleep condition.
+
+From a trusted checkout with Apple Command Line Tools installed, run these
+commands as your normal login user, without prefixing them with sudo.
+
+```sh
+./lid-guard.sh status    # read-only probe, also works before installation
+./lid-guard.sh install   # asks for administrator authorization
+```
+
+Installation builds with Apple's clang as your user. It installs a root-owned
+binary in `/private/var/db/local.agent-awake.lid-guard` and a KeepAlive job in
+`/Library/LaunchDaemons/local.agent-awake.lid-guard.plist`. It leaves the
+plugin cache, trust settings and hooks alone. The daemon checks only the
+installing user's watcher processes and their direct caffeinate children. It
+matches the default `~/.codex` and `~/.claude` cache paths, the wait arguments
+and lease deadline. Custom paths and different releases need a fresh check.
+Process arguments are activity hints, not authentication. Other programs
+running as that user could imitate them. The daemon never executes their paths.
+
+With a turn active, **wait for** `./lid-guard.sh status` **before closing the lid**.
+Look for `daemon=running journal=present drain=absent`, a positive watcher
+count, `lid=open`, the expected power source and charge, and `SleepDisabled=1`.
+These are momentary clues. During a restart, the journal and power setting
+can belong to a crashed instance even when launchd reports a running process.
+The probe checks watchers for the calling user and cannot verify which daemon
+armed the setting. Repeat after several polling intervals and wait for stable
+readings. Treat unknown values and pending removal as unprotected. Check
+again after the last turn ends for absent journals, `SleepDisabled=0` and
+your original `lowPowerBattery` and `lowPowerAC` values. Do a supervised
+short trial before relying on actual lid behavior.
+
+- The guard polls about every two seconds and must arm while open. The first
+  observed closure starts one shared clock for all overlapping turns. It counts
+  time asleep. AC allows two hours and battery allows 30 minutes. Changing
+  source applies the new limit to the entire elapsed interval.
+- On closure during a protected turn, the guard enables **Low Power Mode**
+  for both battery and AC so switching sources keeps it active. It changes
+  only profiles that were off. Reopening the lid restores those profiles
+  while keeping the turn awake. Closing again starts a new interval with
+  a fresh check of both profiles. Low Power Mode may reduce performance.
+- Both profiles must report a single `lowpowermode` value of 0 or 1 in
+  `pmset -g custom`. Other power mode formats are unsupported. If the guard
+  cannot confirm both modes or detects a manual reset during closure, it
+  gives up closed-lid protection and attempts to restore its changes.
+- Below 20% charge, even on AC, or on missing telemetry, expiry or the last
+  watcher ending, the guard restores its changes. It cannot rearm while closed,
+  even after a restart. Reopen the lid to begin another interval. The plugin's
+  normal 12-hour turn lease stays in effect independently.
+- To customize at installation, use, for example,
+  `./lid-guard.sh install --ac-seconds 3600 --battery-seconds 900 --min-battery 30`.
+  Limits are whole seconds from 1 to 86400 and a percentage from 1 to 100.
+  Uninstall first to change these values or replace the binary.
+
+The daemon leaves a pre-existing `SleepDisabled=1` alone. Before changing
+each zero it creates a separate root-only journal in its installation directory.
+The sleep journal is `owned`. Low Power Mode uses `battery-owned` and
+`ac-owned`. On stop or restart it checks those records and retries recovery
+through launchd if restoration fails. A crash can leave sleep disabled or
+Low Power Mode enabled until recovery succeeds. When protection ends, the
+guard restores sleep first and then each readable profile independently.
+If the Mac sleeps immediately, the remaining cleanup resumes on wake.
+An unreadable profile keeps its journal for a later retry. Avoid other tools that
+write these settings concurrently. macOS has no ownership token for these
+switches, so simultaneous writes cannot be distinguished. An observed manual
+reset of `SleepDisabled` to zero while armed suppresses rearming until the daemon
+sees no watchers or restarts.
+
+Run `./lid-guard.sh uninstall` to request permanent disarm and restore any
+recorded change before unloading the service and removing the installed files.
+The request survives restarts. If the guard cannot confirm disarm within
+30 seconds, uninstall leaves launchd supervision in place for recovery.
+Retry uninstall after any interruption or failed recovery. Also use this
+command after an interrupted installation that copied the binary. If only an
+empty installation directory remains after an interruption, inspect it first and use
+`sudo rmdir /private/var/db/local.agent-awake.lid-guard` to remove it.
+Removing the plugins alone does not uninstall the daemon.
+
+Run `node --test test/lid-guard.mjs` from the repository root to test the
+policy, journal, watcher arguments and installer with temporary fixtures and
+simulated power and launchd operations. The tests require no admin access and
+do not establish physical closed-lid behavior.
+
 ## Install a local release
 
 Use a fixed release copy so editing or switching branches in this repository
