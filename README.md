@@ -15,6 +15,48 @@ This is an unreleased macOS development package maintained in a private
 repository. No public license has been selected or public release made. Source
 validation, native installation and activation are separate checks.
 
+## Run manually from your dot
+
+Tell your dot:
+
+> On my connected Mac, run
+> `/Users/mepum/development/agent-awake/keep-awake.sh 4`
+> to keep it awake for four hours. Report the result.
+
+Or run it yourself from this directory:
+
+```sh
+./keep-awake.sh 4  # four hours
+./keep-awake.sh    # default: 12 hours
+```
+
+The optional argument is a number of whole hours from 1 to 24, defaulting to 12
+when omitted. The script starts a temporary job in the logged-in user's macOS session,
+verifies the three `caffeinate -diu` power assertions, and returns. It prints
+the PID, duration, and job label. macOS owns the process after the invoking
+command exits. The job unregisters itself at the time limit and is not installed
+at login. Each invocation is independent; run it once for the period you want
+covered.
+
+This is manual: no installation, skill, hook activation or saved macOS settings
+change is needed. It works separately from the automatic plugin described below
+and does not read the plugin's configuration. The dot must run it on the connected
+Mac, through a local task with shell access, while the Mac is still reachable.
+If the local task blocks access to the user’s launchd session, approve that
+specific keep-awake command or run it from a Terminal window on the Mac.
+Keep the ChatGPT app and browser open, the Mac plugged in, and a laptop lid open.
+
+`state=active` verifies power assertions, not browser/computer-control permissions
+or whether the desktop is unlocked. `caffeinate` cannot unlock the Mac or override
+closed-lid sleep. If you need ChatGPT to control a locked desktop, configure its
+separate **Settings > Computer Use > Locked use** option where available. See
+[Computer Use](https://learn.chatgpt.com/docs/computer-use#locked-use) and
+[dot local tasks](https://learn.chatgpt.com/docs/dots/tasks-and-memory#assigned-work).
+Try a small computer/browser task before leaving. You can inspect the active
+assertions later with `pmset -g assertions`, matching the printed PID. To stop
+early, run `launchctl bootout gui/$(id -u)/<job-label>` using the exact label
+printed by the script. Never use `killall caffeinate`, which affects other work.
+
 ## Optional closed-lid guard
 
 For a Mac laptop with the **0.1.0** plugins already working, this separate
