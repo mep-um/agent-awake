@@ -1,9 +1,11 @@
 # Agent Awake
 
 Keep a local Mac awake while Claude Code or Codex is working, then restore normal
-idle behavior when the tracked turn finishes. This plugin prevents idle system
-sleep and display sleep and suppresses the automatic screen saver. It does not
-change saved macOS timeouts, explicit locking/sleep, or closed-lid behavior.
+idle behavior when the tracked turn finishes. The 0.2.1 plugins require the Agent Awake login listener. It prevents idle
+system and display sleep and suppresses the automatic screen saver while work
+is active. Installing the listener also installs a privileged closed-lid guard
+that can temporarily disable machine-wide sleep and change Low Power Mode.
+Read the guard limits below before installing. Saved idle timeouts stay intact.
 
 One shared shell helper has separate Claude and Codex hook definitions. Enabled
 hooks run automatically through the agent runtime; no skill invocation is needed.
@@ -14,6 +16,90 @@ personal setting, not an administrator-enforced policy.
 This is an unreleased macOS development package maintained in a private
 repository. No public license has been selected or public release made. Source
 validation, native installation and activation are separate checks.
+
+## Install or update
+
+From a trusted checkout on a Mac laptop, run as your login user with Apple
+Command Line Tools and a current Codex or Claude Code CLI on your PATH.
+Keep the lid open and finish active turns first. Read the
+[guard limits](#install-the-login-listener-and-closed-lid-guard) before installing.
+The installer asks for administrator authorization for the two shared macOS
+jobs if needed. Run the wrapper **without sudo**.
+
+```sh
+./install.sh
+```
+
+This installs the plugin for each available CLI in its current configuration
+home. Codex uses `CODEX_HOME` or `~/.codex`. Claude uses `CLAUDE_CONFIG_DIR` or
+`~/.claude`. The installer copies the plugin and marketplace into
+`~/.local/share/agent-awake/releases/0.2.1` and checks the native installation.
+An existing release with different contents is a conflict. Repeating the command
+reuses an intact release and connected listener, including custom guard limits.
+
+**Activate each profile.** In Codex open `/hooks`, review all seven definitions
+and trust them if appropriate. Changed scripts can require fresh approval.
+In Claude use `/reload-plugins` or start a new session. The installer does
+not grant trust or restart running clients. Check a real turn as described
+under [Verify](#verify) before relying on protection.
+
+### Multiple configuration homes
+
+Preview existing homes without running either client or the guard. Then
+install in all of them only if you recognize every result.
+
+```sh
+./install.sh discover
+./install.sh --all-profiles
+```
+
+Discovery checks immediate children of your login home matching `~/.codex`
+or `~/.codex-*` with a `config.toml`, and `~/.claude` or `~/.claude-*` with
+a `settings.json`. It includes existing directories selected by either
+environment variable. A backup can match too. Use `./install.sh status
+--all-profiles` to inspect those targets through their native managers.
+
+For any other location or for only some profiles, repeat either option.
+Explicit paths select **only** the listed homes. Install creates missing
+directories. Aliases of the same directory count once per tool.
+
+```sh
+./install.sh --codex-home "$HOME/.codex" --codex-home "/Volumes/Work/Code Profile" \
+  --claude-home "$HOME/Personal Claude" --claude-home "/Volumes/Work/Claude"
+```
+
+Launch each client with the corresponding configuration variable set.
+The hooks also recognize standard profile-local plugin cache paths when
+the variable is absent. Distinct homes can use identical session and turn IDs
+independently. All profiles share the same listener, guard and default preferences.
+
+```sh
+./install.sh status
+./install.sh update
+./install.sh uninstall --claude-home "$HOME/Personal Claude"
+./install.sh uninstall
+```
+
+Status, update and uninstall use homes recorded across installs in the private
+`~/.local/share/agent-awake/profiles.json`, or only the explicit paths supplied.
+With no registrations, status and update use current homes and bare uninstall
+leaves unmanaged profiles alone. Use install to adopt an existing manual
+0.2.0 release from the standard release directory. For updates, check out the
+new version first and repeat the activation steps above. If a step fails,
+inspect status, correct the issue and rerun the command. The installer checks
+for activity after inspecting the profiles and again between profile changes.
+If work starts, earlier profiles may already have changed. Finish the work
+before retrying. If a registered home is unavailable, reconnect its volume or
+restore access before updating or removing that profile. Uninstall keeps its
+registration and the shared jobs while the home is missing.
+
+Uninstall removes this plugin and its dedicated marketplace through the native
+managers. It preserves preferences, plugin data and release directories. The
+last registered removal also removes jobs installed by the wrapper if the
+login relay link still matches its installation record. Jobs installed or
+replaced manually stay in place, as do jobs whose identity cannot be verified.
+See the manual recovery steps below if needed. Keep old releases until all
+sessions that use them have ended.
 
 ## Run manually from your dot
 
@@ -57,11 +143,12 @@ assertions later with `pmset -g assertions`, matching the printed PID. To stop
 early, run `launchctl bootout gui/$(id -u)/<job-label>` using the exact label
 printed by the script. Never use `killall caffeinate`, which affects other work.
 
-## Optional closed-lid guard
+## Install the login listener and closed-lid guard
 
-For a Mac laptop with the **0.1.0** plugins already working, this separate
-system daemon can temporarily set `pmset disablesleep 1`. Only active plugin
-watchers can arm the guard. A standalone `caffeinate` command cannot.
+The wrapper handles these jobs. For manual setup, install them **before** enabling the plugins.
+With the listener absent the new hooks cannot keep the Mac awake. The system
+daemon can temporarily set `pmset disablesleep 1` during plugin activity.
+Running a standalone `caffeinate` command cannot arm the guard.
 This is a machine-wide power change that can interfere
 with manual sleep even while the lid is open. Keep the Mac ventilated, never
 carry it awake in a bag, and keep a charger available. It cannot unlock the
@@ -75,43 +162,77 @@ commands as your normal login user, without prefixing them with sudo.
 ./lid-guard.sh install   # asks for administrator authorization
 ```
 
-Installation builds with Apple's clang as your user. It installs a root-owned
-binary in `/private/var/db/local.agent-awake.lid-guard` and a KeepAlive job in
-`/Library/LaunchDaemons/local.agent-awake.lid-guard.plist`. It leaves the
-plugin cache, trust settings and hooks alone. The daemon checks only the
-installing user's watcher processes and their direct caffeinate children. It
-matches the default `~/.codex` and `~/.claude` cache paths, the wait arguments
-and lease deadline. Custom paths and different releases need a fresh check.
-Process arguments are activity hints, not authentication. Other programs
-running as that user could imitate them. The daemon never executes their paths.
+Installation builds with Apple's clang as your user. Both jobs use the name
+**Agent Awake** in Login Items. The installer places the root-owned executable
+in `/private/var/db/local.agent-awake.lid-guard` and a KeepAlive job in
+`/Library/LaunchDaemons/local.agent-awake.lid-guard.plist`. A link in
+`~/Library/LaunchAgents/local.agent-awake.lid-guard.relay.plist` starts the
+same binary as one unprivileged relay in your graphical login session.
+
+Each hook calls the installed binary briefly to update a private lease in
+`agent-awake-turns` under the default macOS user temporary directory. The
+writer uses hashed session and scope keys, the owner PID and start time when
+available, and an absolute deadline. No prompt or raw conversation ID is
+stored. The relay watches the directory and owns one shared set of three
+bounded power assertions. It reconstructs unexpired leases on startup. Leave
+the private directories in place.
+
+The relay reports the active count and last deadline over a local socket in the
+root-owned installation directory. Each side checks the peer UID. The daemon
+also checks the installed relay executable path, limits the aggregate to 256
+active leases and enforces the deadline independently. It never opens user
+lease files or runs commands supplied by the relay. Programs running as the
+login user can imitate turn activity. This mechanism assumes a trusted account.
+
+For sessions still using **0.1.0**, the relay also watches the legacy
+`md-review-turn-awake` directory under the default macOS temporary directory
+and `/private/tmp/md-review-turn-awake-UID`. The daemon validates old watcher
+and direct caffeinate child arguments against the standard plugin cache paths
+and lease deadlines. It scans at connection, on legacy activity hints and while
+legacy watchers remain. Custom paths can prevent legacy detection. A default-profile 0.2.1 stop
+can clear matching old markers. Late Codex model requests honor completed
+turns in either legacy directory. Keep older releases available until their
+sessions have ended.
 
 With a turn active, **wait for** `./lid-guard.sh status` **before closing the lid**.
-Look for `daemon=running journal=present drain=absent`, a positive watcher
-count, `lid=open`, the expected power source and charge, and `SleepDisabled=1`.
+Look for `daemon=running journal=present drain=absent`, `relay=running connected=yes`,
+a positive `leases` count for 0.2.x or `legacy` count for 0.1.0, `lid=open`,
+the expected power source and charge,
+and `SleepDisabled=1`. The `external` field is 1 for an online non-built-in
+display, 0 for none and -1 if detection failed.
 These are momentary clues. During a restart, the journal and power setting
 can belong to a crashed instance even when launchd reports a running process.
-The probe checks watchers for the calling user and cannot verify which daemon
-armed the setting. Repeat after several polling intervals and wait for stable
+The probe reads the last aggregate recorded by the daemon and checks legacy
+watchers for the calling user. It cannot verify which daemon armed the setting.
+Repeat the check after a few seconds and wait for stable
 readings. Treat unknown values and pending removal as unprotected. Check
 again after the last turn ends for absent journals, `SleepDisabled=0` and
 your original `lowPowerBattery` and `lowPowerAC` values. Do a supervised
 short trial before relying on actual lid behavior.
 
-- The guard polls about every two seconds and must arm while open. The first
-  observed closure starts one shared clock for all overlapping turns. It counts
+- After startup and brief checks around hook activity, both jobs wait for
+  events while idle. The first active lease or legacy watcher starts lid,
+  power and display monitoring. The last one ending stops it. During a turn,
+  process exits and lease and lid deadlines trigger checks. A 30-second
+  safety check revalidates active lease markers and their owners, checks for
+  manual changes and refreshes the display state. It stops when work ends.
+- The guard must arm while open. The first observed closure starts one
+  shared clock for all overlapping turns. It counts
   time asleep. AC allows two hours and battery allows 30 minutes. Changing
   source applies the new limit to the entire elapsed interval.
-- On closure during a protected turn, the guard enables **Low Power Mode**
-  for both battery and AC so switching sources keeps it active. It changes
-  only profiles that were off. Reopening the lid restores those profiles
-  while keeping the turn awake. Closing again starts a new interval with
-  a fresh check of both profiles. Low Power Mode may reduce performance.
+- With the lid closed and no external display, the guard enables **Low Power
+  Mode** on battery and AC, changing only profiles that were off. It can
+  reduce performance. With any external display online, even a sleeping
+  or mirrored one, the guard keeps your original modes. Connecting one or
+  reopening the lid restores the profiles the guard changed. Disconnecting
+  the last external display while still closed enables Low Power Mode if
+  protection remains active. Display changes never restart the clock.
 - Both profiles must report a single `lowpowermode` value of 0 or 1 in
   `pmset -g custom`. Other power mode formats are unsupported. If the guard
   cannot confirm both modes or detects a manual reset during closure, it
   gives up closed-lid protection and attempts to restore its changes.
-- Below 20% charge, even on AC, or on missing telemetry, expiry or the last
-  watcher ending, the guard restores its changes. It cannot rearm while closed,
+- Below 20% charge, even on AC, or on missing telemetry, relay loss, logout,
+  expiry or the last turn ending, the guard restores its changes. It cannot rearm while closed,
   even after a restart. Reopen the lid to begin another interval. The plugin's
   normal 12-hour turn lease stays in effect independently.
 - To customize at installation, use, for example,
@@ -131,37 +252,54 @@ An unreadable profile keeps its journal for a later retry. Avoid other tools tha
 write these settings concurrently. macOS has no ownership token for these
 switches, so simultaneous writes cannot be distinguished. An observed manual
 reset of `SleepDisabled` to zero while armed suppresses rearming until the daemon
-sees no watchers or restarts.
+sees no activity or restarts.
 
-Run `./lid-guard.sh uninstall` to request permanent disarm and restore any
-recorded change before unloading the service and removing the installed files.
+Run `./lid-guard.sh uninstall` from the installing account to request permanent
+disarm and restore any recorded change before unloading both jobs and
+removing the installed files.
 The request survives restarts. If the guard cannot confirm disarm within
 30 seconds, uninstall leaves launchd supervision in place for recovery.
 Retry uninstall after any interruption or failed recovery. Also use this
 command after an interrupted installation that copied the binary. If only an
 empty installation directory remains after an interruption, inspect it first and use
 `sudo rmdir /private/var/db/local.agent-awake.lid-guard` to remove it.
-Removing the plugins alone does not uninstall the daemon.
+Removing the plugins alone leaves both jobs installed. Removing the jobs also
+ends normal idle protection for 0.2.x turns. To replace an older installation,
+keep the lid open, uninstall the old jobs and install the new ones before
+updating the plugins. There is a gap in lid protection during replacement.
 
 Run `node --test test/lid-guard.mjs` from the repository root to test the
-policy, journal, watcher arguments and installer with temporary fixtures and
-simulated power and launchd operations. The tests require no admin access and
+policy, journal, watcher arguments, event loop and installer with temporary
+fixtures and simulated power and launchd operations. The tests require no admin access and
 do not establish physical closed-lid behavior.
 
-## Install a local release
+## Manual plugin installation
 
 Use a fixed release copy so editing or switching branches in this repository
 cannot change live Claude hooks. Claude uses a local marketplace in place;
 Codex keeps its own installed copy. From the repository root:
 
 ```sh
-awake_release="$HOME/.local/share/agent-awake/releases/0.1.0"
+awake_release="$HOME/.local/share/agent-awake/releases/0.2.1"
 # Choose a new version directory for an update; do not overwrite an active release.
 mkdir -p "$awake_release"
-tar -cf - .agents .claude-plugin plugins README.md config.example.json |
+tar -cf - .agents .claude-plugin plugins lid-guard lid-guard.sh README.md config.example.json |
   tar -xf - -C "$awake_release"
 claude plugin marketplace add "$awake_release" --scope user
 claude plugin install agent-awake@agent-awake-local --scope user
+codex plugin marketplace add "$awake_release"
+codex plugin add agent-awake@agent-awake-local
+```
+
+For an **upgrade**, finish active turns first. Prepare the new release directory
+as above. Replace the four fresh-install plugin commands with these commands.
+Codex requires removing the old marketplace registration before changing its
+path. Adding the plugin clears the previous cache.
+
+```sh
+claude plugin marketplace add "$awake_release" --scope user
+claude plugin update agent-awake@agent-awake-local --scope user
+codex plugin marketplace remove agent-awake-local
 codex plugin marketplace add "$awake_release"
 codex plugin add agent-awake@agent-awake-local
 ```
@@ -206,27 +344,37 @@ expires. Prefer finishing active work first.
   SubagentStop, idle notification and SessionEnd release matching work.
 - Codex also uses PreModelRequest for automatic turns, plus Interrupt and paired
   child events. Repeated starts are idempotent and late stops cannot clear a newer
-  turn. Independent sessions and child scopes have separate assertions.
+  turn. The 16 most recently completed Codex turn keys suppress late model
+  requests in that session. Independent sessions and child scopes retain
+  separate leases, so stopping one leaves the others protected.
 - This package depends on the installed harness delivering those events. It does
   not claim exhaustive native subagent resume/cancel or internal request-order
   coverage. Native Claude interruption detection depends on an inhibitor actually
-  observed in the owning process; headless operation uses paired events, owner
-  exit and the lease instead.
+  observed as a direct `/usr/bin/caffeinate` child of the owning process.
+  The relay checks on attachment, forks, child execs and exits. It allows five
+  seconds for a replacement before releasing the turn. It records the observed
+  inhibitor and any pending deadline as an extended attribute of that turn’s
+  marker, so restarting the listener does not reset the grace period. Headless
+  sessions with no observed inhibitor use paired events, owner exit and lease
+  expiry. If an
+  owner cannot be identified, only paired events and expiry apply.
 - A shared Codex server can outlive its client. In that case owner-exit cleanup
   alone is insufficient; Stop/Interrupt/SessionEnd and the lease remain important.
 - Bare sessions, disabled hooks/plugins, remote execution, and sessions that have
   not loaded the plugin do not receive this local protection.
-- The legacy `md-review-turn-awake` temporary namespace and wait arguments remain
-  for compatibility with older project hooks. They do not restrict project scope.
-  Those older hooks do not read this package's JSON preferences. Preserve them
-  until sessions relying on them have ended or replacement activation is verified.
 
 ## Verify
 
-The opt-in lifecycle test creates bounded real macOS assertions in owned temporary
-folders outside Git. It replays Claude exec-form hooks and Codex shell-form hooks,
-checks concurrent/independent work, configuration and cleanup, and removes its
-fixtures. It does not launch an agent or prove native hook dispatch.
+Run `node --test test/install.mjs test/lid-guard.mjs test/lifecycle.mjs` on macOS with Node.js
+and Apple Command Line Tools. The ordinary suite uses simulated assertions,
+temporary fixtures and test-owned processes. It checks the real event loop,
+hook definitions, concurrent writes, cleanup, restart deadlines, owner exit,
+Claude inhibitor replacement and the guard protocol.
+
+To verify bounded **real macOS assertions**, use a private evidence directory.
+This run briefly inhibits idle sleep and uses short-lived native caffeinate
+children in a test-owned Claude fixture. It does not connect to the live daemon,
+launch an agent or change saved power settings.
 
 ```sh
 awake_evidence="$(mktemp -d /private/tmp/agent-awake-evidence.XXXXXX)"
@@ -234,21 +382,21 @@ AGENT_TURN_AWAKE_TEST=1 AGENT_AWAKE_EVIDENCE_DIR="$awake_evidence" \
   node --test test/lifecycle.mjs
 ```
 
-Node.js is needed only for these tests; the runtime uses macOS shell utilities.
-To replay exact installed files, also set `AGENT_TURN_AWAKE_TEST_INSTALLED=1`,
-`AGENT_AWAKE_CLAUDE_PLUGIN_ROOT` and `AGENT_AWAKE_CODEX_PLUGIN_ROOT` to the roots
-reported by the respective native plugin manager. The test still uses an owned
-HOME/config and cannot change personal settings.
+Both variants copy the source plugin to a temporary folder and replace only
+the fixed binary path in the copy. They compile a scratch listener and writer
+and use their own configuration and lease directory. The real assertion check
+matches all three assertion types to the test listener PID.
 
 Native acceptance additionally requires each tool to report the intended loaded
-hook set, a real owned turn to produce the three owned assertions, and completion
-to release them. Compare the helper SHA-256 at both installed roots with the source.
+hook set, a real owned turn to increase the relay lease count and show
+three assertions for Agent Awake, and completion of the last turn to release
+them. Compare the helper SHA-256 at both installed roots with the source.
 Do not use another person's active conversation as a test fixture.
 
-## Remove or update
+## Manual removal or update
 
 Finish active work, then use the native plugin managers to uninstall
-`agent-awake@agent-awake-local` (`claude plugin uninstall … --scope user` and
+`agent-awake@agent-awake-local` (`claude plugin uninstall … --scope user --keep-data` and
 `codex plugin remove …`). Preserve the config if you want to reuse it. Remove a
 release directory only after nothing still uses it; never sweep other plugin
 caches or temporary state. Updates use a new versioned release, native plugin

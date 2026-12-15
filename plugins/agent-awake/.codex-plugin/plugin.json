@@ -1,6 +1,6 @@
 {
   "name": "agent-awake",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Keep a local Mac awake during active agent turns.",
   "hooks": "./hooks/codex.json"
 }

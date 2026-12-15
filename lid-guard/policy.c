@@ -145,7 +145,7 @@ bool restore(const struct operations *ops) {
 bool step(struct guard *g, struct limits l, struct sample s, const struct operations *ops) {
     if (s.watchers == 0) g->overridden = false;
     bool eligible = !g->overridden && s.watchers > 0 && s.percent >= l.minimum && s.percent <= 100 &&
-                    s.ac >= 0 && s.closed >= 0;
+                    s.ac >= 0 && s.closed >= 0 && (s.external == 0 || s.external == 1);
     bool was_closed = g->closed;
     if (s.closed == 1 && !was_closed) g->since = s.now;
     g->closed = s.closed == 1;
@@ -154,16 +154,22 @@ bool step(struct guard *g, struct limits l, struct sample s, const struct operat
         eligible = false;
     if (g->armed) {
         int current = ops->read_setting();
-        if (eligible && current == 1 && g->closed && enable_modes(ops, !was_closed)) return true;
-        if (eligible && current == 1 && !g->closed) {
-            if (!was_closed || restore_modes(ops)) return true;
+        bool saving = g->closed && !s.external;
+        if (eligible && current == 1 && saving && enable_modes(ops, !g->saving)) {
+            g->saving = true;
+            return true;
+        }
+        if (eligible && current == 1 && !saving) {
+            if (!g->saving) return true;
+            g->saving = false;
+            if (restore_modes(ops)) return true;
             // Reopening normally keeps the guard armed. Failed mode recovery
             // requires a supervised retry, so release sleep before exiting.
             g->armed = false;
             restore(ops);
             return false;
         }
-        g->armed = false;
+        g->armed = g->saving = false;
         if (current == 0) g->overridden = s.watchers != 0;
         // Never delay a safety release behind profile reads or writes.
         bool sleep = current == 0 ? ops->forget(SLEEP) : restore(ops);

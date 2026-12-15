@@ -46,7 +46,7 @@ static const struct operations fake = {
 };
 
 static void tick(struct guard *g, int count, int lid, int ac, int percent, uint64_t now, int want) {
-    struct sample s = {count, lid, ac, percent, now};
+    struct sample s = {count, lid, ac, percent, now, 0};
     assert(step(g, defaults, s, &fake));
     assert(setting == want && owned() == g->armed);
 }
@@ -109,10 +109,10 @@ static void recovery(void) {
     g = (struct guard){0};
     tick(&g, 1, 1, 1, 80, 5, 0);
     struct limits custom = {4, 3, 35};
-    assert(step(&g, custom, (struct sample){1, 0, 1, 34, 6}, &fake) && !setting);
-    assert(step(&g, custom, (struct sample){1, 0, 1, 35, 7}, &fake) && setting);
-    assert(step(&g, custom, (struct sample){1, 1, 1, 35, 8}, &fake) && setting);
-    assert(step(&g, custom, (struct sample){1, 1, 1, 35, 12}, &fake) && !setting);
+    assert(step(&g, custom, (struct sample){1, 0, 1, 34, 6, 0}, &fake) && !setting);
+    assert(step(&g, custom, (struct sample){1, 0, 1, 35, 7, 0}, &fake) && setting);
+    assert(step(&g, custom, (struct sample){1, 1, 1, 35, 8, 0}, &fake) && setting);
+    assert(step(&g, custom, (struct sample){1, 1, 1, 35, 12, 0}, &fake) && !setting);
 }
 
 static void profiles(void) {
@@ -163,7 +163,7 @@ static void profiles(void) {
     tick(&g, 1, 0, 1, 80, 11, 1);
     tick(&g, 1, 1, 1, 80, 12, 1);
     fail_disable = BATTERY;
-    assert(!step(&g, defaults, (struct sample){1, 0, 1, 80, 13}, &fake));
+    assert(!step(&g, defaults, (struct sample){1, 0, 1, 80, 13, 0}, &fake));
     assert(!setting && !owned() && modes == BATTERY && ownership(BATTERY) && !ownership(AC));
     fail_disable = 0;
     assert(recover(&fake) && !modes && !ownership(BATTERY));
@@ -174,8 +174,8 @@ static void profiles(void) {
     assert(first_release == SLEEP);
     assert(claim(AC) && recover(&fake) && !ownership(AC)); // Crash before write.
     const struct sample release[] = {
-        {0, 1, 1, 80, 3}, {1, 1, 1, 19, 3}, {1, -1, 1, 80, 3},
-        {1, 1, -1, 80, 3}, {1, 1, 0, 80, 1802}, {1, 1, 1, 80, 7202}
+        {0, 1, 1, 80, 3, 0}, {1, 1, 1, 19, 3, 0}, {1, -1, 1, 80, 3, 0},
+        {1, 1, -1, 80, 3, 0}, {1, 1, 0, 80, 1802, 0}, {1, 1, 1, 80, 7202, 0}
     };
     for (size_t i = 0; i < sizeof(release) / sizeof(*release); ++i) {
         g = (struct guard){0};
@@ -196,10 +196,36 @@ static void profiles(void) {
     tick(&g, 1, 0, 1, 80, 1, 1);
     tick(&g, 1, 1, 1, 80, 2, 1);
     unknown_modes = true;
-    assert(!step(&g, defaults, (struct sample){1, 1, 1, 80, 3}, &fake));
+    assert(!step(&g, defaults, (struct sample){1, 1, 1, 80, 3, 0}, &fake));
     assert(!setting && !owned() && ownership(BATTERY) && ownership(AC));
     unknown_modes = false;
     assert(recover(&fake) && !modes);
+}
+
+static void hotplug(void) {
+    for (int original = 0; original <= (BATTERY | AC); ++original) {
+        struct guard g = {0};
+        modes = original;
+        memset(mode_writes, 0, sizeof(mode_writes));
+        assert(step(&g, defaults, (struct sample){1, 0, 1, 80, 1, 1}, &fake));
+        assert(step(&g, defaults, (struct sample){1, 1, 1, 80, 2, 1}, &fake));
+        assert(setting && modes == original && !mode_writes[BATTERY] && !mode_writes[AC]);
+        tick(&g, 1, 1, 1, 80, 300, 1);
+        assert(modes == (AC | BATTERY));
+        assert(step(&g, defaults, (struct sample){2, 1, 0, 80, 1600, 1}, &fake));
+        assert(setting && modes == original && !ownership(BATTERY) && !ownership(AC));
+        tick(&g, 1, 1, 0, 80, 1801, 1);
+        assert(modes == (AC | BATTERY) && g.since == 2);
+        tick(&g, 1, 1, 0, 80, 1802, 0);
+        assert(modes == original);
+        assert(step(&g, defaults, (struct sample){1, 1, 1, 80, 1803, 1}, &fake));
+        assert(!setting && modes == original);
+        tick(&g, 1, 0, 0, 80, 1804, 1);
+        tick(&g, 1, 1, 0, 80, 1805, 1);
+        assert(step(&g, defaults, (struct sample){1, 1, 0, 80, 1806, -1}, &fake));
+        assert(!setting && modes == original);
+    }
+    modes = 0;
 }
 
 static const char *bad_profile;
@@ -280,6 +306,7 @@ int main(int argc, char **argv) {
     intervals();
     recovery();
     profiles();
+    hotplug();
     independent_recovery();
     parsing();
     assert(!owned());
@@ -300,5 +327,7 @@ int main(int argc, char **argv) {
     setting = 1;
     assert(disarm(&fake) && setting == 1); // External 1, no journal.
     assert(!unlinkat(directory, "drained", 0) && !unlinkat(directory, "drain", 0));
+    int agent = openat(directory, "relay.plist", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(agent >= 0 && agent_plist(agent, 501) > 0 && !close(agent));
     assert(plist(STDOUT_FILENO, 501, defaults) > 0);
 }

@@ -44,7 +44,7 @@ static bool arguments(pid_t pid, uid_t uid, bool shell, char *buf, char **args, 
     return true;
 }
 
-int watchers(uid_t uid) {
+int watchers(uid_t uid, void (*found)(pid_t, int)) {
     struct passwd *user = getpwuid(uid);
     if (!user || !user->pw_dir || *user->pw_dir != '/') return -1;
     static pid_t pids[8192];
@@ -64,7 +64,10 @@ int watchers(uid_t uid) {
             !watcher(a, user->pw_dir, uid, time(NULL))) continue;
         int j = 1;
         while (j < 7 && !strcmp(a[j], c[j + 3])) ++j;
-        if (j == 7 && identity(pids[i], uid, &info) && info.pbi_ppid == (uint32_t)parent) ++count;
+        if (j == 7 && identity(pids[i], uid, &info) && info.pbi_ppid == (uint32_t)parent) {
+            ++count;
+            if (found) found(pids[i], number(a[6], INT_MAX));
+        }
     }
     return count;
 }
@@ -86,8 +89,8 @@ static int capacity(CFDictionaryRef d, CFStringRef key) {
            CFNumberGetValue(v, kCFNumberIntType, &n) ? n : -1;
 }
 
-struct sample observe(uid_t uid) {
-    struct sample s = { watchers(uid), lid(), -1, -1, 0 };
+struct sample observe(int count, int external) {
+    struct sample s = { count, lid(), -1, -1, 0, external };
     CFTypeRef info = IOPSCopyPowerSourcesInfo();
     CFArrayRef list = info ? IOPSCopyPowerSourcesList(info) : NULL;
     for (CFIndex i = 0; list && i < CFArrayGetCount(list); ++i) {

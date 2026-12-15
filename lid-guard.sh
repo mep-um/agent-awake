@@ -5,12 +5,17 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 label=local.agent-awake.lid-guard
 root=/private/var/db/$label
+program="$root/Agent Awake"
 plist=/Library/LaunchDaemons/$label.plist
 uid=$(/usr/bin/id -u)
+agent=$HOME/Library/LaunchAgents/$label.relay.plist
+gui=gui/$uid
 
 # launchctl uses 113 for an absent service. Other failures are inconclusive.
 service_state() {
-  if report=$("$@" /bin/launchctl print "system/$label" 2>&1); then
+  target=$1
+  shift
+  if report=$("$@" /bin/launchctl print "$target" 2>&1); then
     case "$report" in
       *"state = running"*) echo running ;;
       *) echo loaded ;;
@@ -53,17 +58,20 @@ case $action in
       esac
       shift 2
     done
-    if [ -e "$root" ] || [ -e "$plist" ] || [ -L "$root" ] || [ -L "$plist" ]; then
+    if [ -e "$root" ] || [ -e "$plist" ] || [ -L "$root" ] || [ -L "$plist" ] ||
+       [ -e "$agent" ] || [ -L "$agent" ]; then
       echo 'Existing installation or conflict. Inspect before uninstalling.' >&2
       exit 1
     fi ;;
   status) [ "$#" -eq 0 ] || usage ;;
   uninstall)
     [ "$#" -eq 0 ] || usage
-    [ -x "$root/guard" ] && [ ! -L "$root" ] && [ ! -L "$root/guard" ] ||
+    # Older installations use the original executable name, including for recovery.
+    if [ ! -e "$program" ] && [ ! -L "$program" ]; then program="$root/guard"; fi
+    [ -x "$program" ] && [ ! -L "$root" ] && [ ! -L "$program" ] ||
       { echo 'Installed guard missing. Inspect the installation before recovery.' >&2; exit 1; }
     /usr/bin/sudo -v
-    service=$(service_state /usr/bin/sudo -n)
+    service=$(service_state "system/$label" /usr/bin/sudo -n)
     if [ -e "$plist" ]; then
       [ "$plist" -ef "$root/daemon.plist" ] ||
         { echo 'Refusing to remove a different launch daemon.' >&2; exit 1; }
@@ -71,7 +79,14 @@ case $action in
       echo 'Service or recovery journal present without its plist. Inspect before recovery.' >&2
       exit 1
     fi
-    /usr/bin/sudo "$root/guard" drain
+    relay=absent
+    if [ -e "$root/relay.plist" ]; then
+      if [ -e "$plist" ] && [ "$(/usr/bin/plutil -extract ProgramArguments.2 raw -o - "$root/relay.plist")" != "$uid" ]; then
+        echo 'Retry from the installing account.' >&2
+        exit 1
+      fi
+    fi
+    /usr/bin/sudo "$program" drain
     if [ "$service" = absent ] && pending_recovery; then
       # Restore supervision for a pending recovery, with rearming inhibited.
       /usr/bin/sudo /bin/launchctl bootstrap system "$plist"
@@ -88,12 +103,32 @@ case $action in
         /bin/sleep 1
       done
       /usr/bin/sudo /bin/launchctl bootout system "$plist"
-      [ "$(service_state /usr/bin/sudo -n)" = absent ] || exit 1
+      [ "$(service_state "system/$label" /usr/bin/sudo -n)" = absent ] || exit 1
     fi
-    /usr/bin/sudo "$root/guard" recover ||
+    /usr/bin/sudo "$program" recover ||
       { echo 'Recovery incomplete. Keep the installed guard and retry uninstall.' >&2; exit 1; }
+    # GUI lookup and link verification may fail after logout. Leave the
+    # installation intact for retry, with power settings already restored.
+    if [ -e "$root/relay.plist" ]; then
+      relay=$(service_state "$gui/$label.relay")
+      if [ -L "$agent" ] && [ "$(/usr/bin/readlink "$agent")" = "$root/relay.plist" ]; then
+        :
+      elif [ -e "$agent" ] || [ -L "$agent" ] || [ "$relay" != absent ]; then
+        echo 'Cannot verify the login relay. Retry from the installing account.' >&2
+        exit 1
+      fi
+    fi
+    if [ "$relay" != absent ]; then
+      /bin/launchctl bootout "$gui/$label.relay"
+      [ "$(service_state "$gui/$label.relay")" = absent ] || exit 1
+    fi
+    if [ -e "$root/relay.plist" ] && [ -L "$agent" ]; then
+      [ "$(/usr/bin/readlink "$agent")" = "$root/relay.plist" ] || exit 1
+      /bin/rm "$agent"
+    fi
     if [ -e "$plist" ]; then /usr/bin/sudo /bin/rm "$plist"; fi
-    /usr/bin/sudo /bin/rm -f "$root/daemon.plist" "$root/drained" "$root/drain" "$root/guard"
+    /usr/bin/sudo /bin/rm -f "$root/relay.plist" "$root/events" "$root/connected"
+    /usr/bin/sudo /bin/rm -f "$root/daemon.plist" "$root/drained" "$root/drain" "$program"
     /usr/bin/sudo /bin/rmdir "$root"
     echo 'Lid guard removed.'
     exit 0 ;;
@@ -103,12 +138,16 @@ esac
 cd -P "$(dirname "$0")"
 build=$(/usr/bin/mktemp -d /private/tmp/agent-awake-build.XXXXXXXX)
 trap '/bin/rm -f "$build/guard"; /bin/rmdir "$build"' EXIT
-/usr/bin/clang -O2 -Wall -Wextra -Werror lid-guard/main.c lid-guard/observe.c lid-guard/policy.c \
-  -framework IOKit -framework CoreFoundation -o "$build/guard"
+/usr/bin/clang -O2 -Wall -Wextra -Werror lid-guard/main.c lid-guard/observe.c lid-guard/policy.c lid-guard/events.c lid-guard/turns.c \
+  -framework IOKit -framework CoreFoundation -framework CoreGraphics -o "$build/guard"
 if [ "$action" = status ]; then
   service=uninstalled
   if [ -e "$root" ] || [ -e "$plist" ]; then
-    service=$(service_state) || service=unknown
+    service=$(service_state "system/$label") || service=unknown
+  fi
+  relay=uninstalled
+  if [ -e "$root/relay.plist" ] || [ -L "$agent" ]; then
+    relay=$(service_state "$gui/$label.relay") || relay=unknown
   fi
   journal=absent
   if [ -e "$root/owned" ]; then journal=present; fi
@@ -117,26 +156,39 @@ if [ "$action" = status ]; then
   battery_journal=absent ac_journal=absent
   if [ -e "$root/battery-owned" ]; then battery_journal=present; fi
   if [ -e "$root/ac-owned" ]; then ac_journal=present; fi
-  echo "daemon=$service journal=$journal drain=$drain batteryJournal=$battery_journal acJournal=$ac_journal snapshot=unverified"
+  connected=no
+  if [ -e "$root/connected" ]; then connected=yes; fi
+  echo "daemon=$service journal=$journal drain=$drain batteryJournal=$battery_journal acJournal=$ac_journal relay=$relay connected=$connected snapshot=unverified"
   exec_status=0
   "$build/guard" status || exec_status=$?
   exit "$exec_status"
 fi
 "$build/guard" status
+[ "$(service_state "$gui/$label.relay")" = absent ] ||
+  { echo 'Cannot confirm that the login relay is absent.' >&2; exit 1; }
+/bin/mkdir -p "$HOME/Library/LaunchAgents"
 /usr/bin/sudo -v
-[ "$(service_state /usr/bin/sudo -n)" = absent ] ||
+[ "$(service_state "system/$label" /usr/bin/sudo -n)" = absent ] ||
   { echo 'Cannot confirm that the service is absent.' >&2; exit 1; }
 
 /usr/bin/sudo /bin/mkdir -m 711 "$root"
-if ! /usr/bin/sudo /usr/bin/install -o root -g wheel -m 755 "$build/guard" "$root/guard"; then
+if ! /usr/bin/sudo /usr/bin/install -o root -g wheel -m 755 "$build/guard" "$program"; then
   /usr/bin/sudo /bin/rmdir "$root"
   exit 1
 fi
 trap 'echo "Installation incomplete. Run ./lid-guard.sh uninstall to recover." >&2; /bin/rm -f "$build/guard"; /bin/rmdir "$build"' EXIT
-/usr/bin/sudo "$root/guard" publish "$uid" "$ac" "$battery" "$minimum"
+/usr/bin/sudo "$program" publish "$uid" "$ac" "$battery" "$minimum"
+/bin/ln -s "$root/relay.plist" "$agent"
 /usr/bin/sudo /bin/launchctl bootstrap system "$plist"
 attempt=0
-while [ "$(service_state /usr/bin/sudo -n)" != running ]; do
+while [ "$(service_state "system/$label" /usr/bin/sudo -n)" != running ] || [ ! -S "$root/events" ]; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -lt 10 ] || exit 1
+  /bin/sleep 1
+done
+/bin/launchctl bootstrap "$gui" "$agent"
+attempt=0
+while [ "$(service_state "$gui/$label.relay")" != running ] || [ ! -e "$root/connected" ]; do
   attempt=$((attempt + 1))
   [ "$attempt" -lt 10 ] || exit 1
   /bin/sleep 1
